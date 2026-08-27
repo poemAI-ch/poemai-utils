@@ -1115,6 +1115,7 @@ class DynamoDBEmulator:
             }
             touched_data_keys = set()
             touched_index_keys = set()
+            touched_items = {}
             transaction_keys = set()
 
             for item_index, transaction_item in enumerate(TransactItems):
@@ -1170,6 +1171,7 @@ class DynamoDBEmulator:
                     sk = key_item.get(sk_key, "") if sk_key else ""
 
                 composite_key = self._get_composite_key(table_name, pk, sk)
+                touched_items[composite_key] = (table_name, pk, sk)
                 transaction_key = (table_name, pk, sk)
                 if transaction_key in transaction_keys:
                     error_response = {
@@ -1225,13 +1227,34 @@ class DynamoDBEmulator:
                     touched_index_keys.add(index_key)
 
             for composite_key in touched_data_keys:
+                previous_version = self.data_table.get(composite_key)
                 if composite_key in staged_data:
                     self.data_table[composite_key] = staged_data[composite_key]
                 elif composite_key in self.data_table:
                     del self.data_table[composite_key]
-                self.previous_versions.pop(composite_key, None)
-                self.stale_reads_remaining.pop(composite_key, None)
-                self.not_found_reads_remaining.pop(composite_key, None)
+                table_name, pk, sk = touched_items[composite_key]
+                pattern_match = self._match_eventual_pattern(table_name, pk, sk)
+                if pattern_match:
+                    if previous_version is not None:
+                        self.previous_versions[composite_key] = previous_version
+                    else:
+                        self.previous_versions.pop(composite_key, None)
+                    self.stale_reads_remaining[composite_key] = pattern_match.get(
+                        "delay_reads",
+                        self.eventual_consistency_config.get("delay_reads", 2),
+                    )
+                    not_found_reads = pattern_match.get(
+                        "not_found_reads",
+                        self.eventual_consistency_config.get("not_found_reads", 0),
+                    )
+                    if not_found_reads > 0:
+                        self.not_found_reads_remaining[composite_key] = not_found_reads
+                    else:
+                        self.not_found_reads_remaining.pop(composite_key, None)
+                else:
+                    self.previous_versions.pop(composite_key, None)
+                    self.stale_reads_remaining.pop(composite_key, None)
+                    self.not_found_reads_remaining.pop(composite_key, None)
 
             for index_key in touched_index_keys:
                 staged_value = staged_indexes.get(index_key, set())

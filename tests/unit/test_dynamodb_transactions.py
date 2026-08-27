@@ -255,3 +255,37 @@ def test_emulator_consistent_read_bypasses_stale_read_simulation():
         consistent_read=True,
     ) == {"pk": "route", "sk": "current", "state": "active"}
     assert db.get_item_by_pk_sk("messaging", "route", "current") is None
+
+
+def test_transaction_write_is_eventually_consistent_for_follow_up_reads():
+    db = DynamoDBEmulator(
+        None,
+        eventual_consistency_config={
+            "enabled": True,
+            "delay_reads": 2,
+            "patterns": [{"table_name": "messaging", "pk": "event"}],
+        },
+    )
+
+    db.transact_write_items(
+        [
+            {
+                "Put": {
+                    "TableName": "messaging",
+                    "Item": _item(
+                        {"pk": "event", "sk": "workflow-1", "state": "started"}
+                    ),
+                    "ConditionExpression": "attribute_not_exists(pk)",
+                }
+            }
+        ]
+    )
+
+    assert db.get_item_by_pk_sk("messaging", "event", "workflow-1") is None
+    assert db.get_item_by_pk_sk(
+        "messaging",
+        "event",
+        "workflow-1",
+        consistent_read=True,
+    ) == {"pk": "event", "sk": "workflow-1", "state": "started"}
+    assert db.get_item_by_pk_sk("messaging", "event", "workflow-1") is None
