@@ -197,6 +197,41 @@ def test_emulator_transact_write_items_rejects_empty_expression_values():
     assert db.get_item_by_pk_sk("messaging", "route", "current") is None
 
 
+def test_emulator_transact_write_items_rejects_unused_expression_values():
+    db = DynamoDBEmulator(None, allowed_reserved_keywords=["state"])
+    db.store_item(
+        "messaging",
+        {"pk": "route", "sk": "current", "state": "open"},
+    )
+
+    with pytest.raises(ClientError) as exc_info:
+        db.transact_write_items(
+            [
+                {
+                    "Update": {
+                        "TableName": "messaging",
+                        "Key": _item({"pk": "route", "sk": "current"}),
+                        "UpdateExpression": "SET #state = :closed",
+                        "ExpressionAttributeNames": {"#state": "state"},
+                        "ExpressionAttributeValues": {
+                            ":closed": {"S": "closed"},
+                            ":unused": {"S": "unused"},
+                        },
+                    }
+                }
+            ]
+        )
+
+    assert exc_info.value.response["Error"] == {
+        "Code": "ValidationException",
+        "Message": (
+            "Value provided in ExpressionAttributeValues unused in expressions: "
+            "keys: {:unused}"
+        ),
+    }
+    assert db.get_item_by_pk_sk("messaging", "route", "current")["state"] == "open"
+
+
 def test_emulator_consistent_read_bypasses_stale_read_simulation():
     db = DynamoDBEmulator(
         None,

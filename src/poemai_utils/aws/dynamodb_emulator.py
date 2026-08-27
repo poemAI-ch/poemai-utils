@@ -1137,6 +1137,26 @@ class DynamoDBEmulator:
                         "ResponseMetadata": {"HTTPStatusCode": 400},
                     }
                     raise ClientError(error_response, "TransactWriteItems")
+                expression_values = operation.get("ExpressionAttributeValues") or {}
+                expressions = " ".join(
+                    operation.get(name, "")
+                    for name in ("ConditionExpression", "UpdateExpression")
+                )
+                referenced_values = set(re.findall(r":[A-Za-z0-9_]+", expressions))
+                unused_values = set(expression_values) - referenced_values
+                if unused_values:
+                    keys = ", ".join(sorted(unused_values))
+                    error_response = {
+                        "Error": {
+                            "Code": "ValidationException",
+                            "Message": (
+                                "Value provided in ExpressionAttributeValues unused "
+                                f"in expressions: keys: {{{keys}}}"
+                            ),
+                        },
+                        "ResponseMetadata": {"HTTPStatusCode": 400},
+                    }
+                    raise ClientError(error_response, "TransactWriteItems")
 
                 table_name = operation["TableName"]
                 pk_key, sk_key = self._get_key_names(table_name)
