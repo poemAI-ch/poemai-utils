@@ -1128,6 +1128,15 @@ class DynamoDBEmulator:
                     raise NotImplementedError(
                         f"Unsupported transaction operation {operation_name}"
                     )
+                if operation.get("ExpressionAttributeValues") == {}:
+                    error_response = {
+                        "Error": {
+                            "Code": "ValidationException",
+                            "Message": "ExpressionAttributeValues must not be empty",
+                        },
+                        "ResponseMetadata": {"HTTPStatusCode": 400},
+                    }
+                    raise ClientError(error_response, "TransactWriteItems")
 
                 table_name = operation["TableName"]
                 pk_key, sk_key = self._get_key_names(table_name)

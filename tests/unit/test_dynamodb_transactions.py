@@ -173,6 +173,30 @@ def test_emulator_transact_write_items_rolls_back_on_condition_failure():
     }
 
 
+def test_emulator_transact_write_items_rejects_empty_expression_values():
+    db = DynamoDBEmulator(None)
+
+    with pytest.raises(ClientError) as exc_info:
+        db.transact_write_items(
+            [
+                {
+                    "Put": {
+                        "TableName": "messaging",
+                        "Item": _item({"pk": "route", "sk": "current"}),
+                        "ConditionExpression": "attribute_not_exists(pk)",
+                        "ExpressionAttributeValues": {},
+                    }
+                }
+            ]
+        )
+
+    assert exc_info.value.response["Error"] == {
+        "Code": "ValidationException",
+        "Message": "ExpressionAttributeValues must not be empty",
+    }
+    assert db.get_item_by_pk_sk("messaging", "route", "current") is None
+
+
 def test_emulator_consistent_read_bypasses_stale_read_simulation():
     db = DynamoDBEmulator(
         None,
