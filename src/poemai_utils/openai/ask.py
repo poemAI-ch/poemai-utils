@@ -9,23 +9,15 @@ from poemai_utils.ai_model import AIApiType
 from poemai_utils.basic_types_utils import linebreak, short_display
 from poemai_utils.openai.llm_answer_cache import LLMAnswerCache
 from poemai_utils.openai.openai_model import (
-    GPT_5_6_REASONING_EFFORTS,
     OPENAI_MODEL,
     OPENAI_TEXT_VERBOSITY_LEVELS,
+    validate_reasoning_effort,
 )
 from poemai_utils.utils_config import get_config_by_key
 
 _logger = logging.getLogger(__name__)
 
 DISABLE_GPT_LOG = get_config_by_key("DISABLE_GPT_LOG")
-
-
-def _validate_reasoning_effort(reasoning_effort):
-    if reasoning_effort not in GPT_5_6_REASONING_EFFORTS:
-        allowed = ", ".join(sorted(GPT_5_6_REASONING_EFFORTS))
-        raise ValueError(
-            f"reasoning_effort must be one of {allowed}, got {reasoning_effort!r}"
-        )
 
 
 def _validate_verbosity(verbosity):
@@ -178,7 +170,7 @@ class Ask:
             args.update(additional_args)
 
         if reasoning_effort is not None:
-            _validate_reasoning_effort(reasoning_effort)
+            validate_reasoning_effort(self.model, reasoning_effort)
             if "reasoning_effort" in args:
                 _logger.warning(
                     "reasoning_effort overrides the existing reasoning_effort value"
@@ -690,7 +682,7 @@ class AsyncOpenai:
             data["stop"] = stop
 
         if reasoning_effort is not None:
-            _validate_reasoning_effort(reasoning_effort)
+            validate_reasoning_effort(self.model, reasoning_effort)
             data["reasoning_effort"] = reasoning_effort
 
         if verbosity is not None:

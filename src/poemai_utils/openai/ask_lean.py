@@ -6,20 +6,14 @@ from typing import Any, Dict, List, Optional, Union
 import requests
 from box import Box
 from poemai_utils.openai.openai_model import (
-    GPT_5_6_REASONING_EFFORTS,
     OPENAI_MODEL,
     OPENAI_TEXT_VERBOSITY_LEVELS,
+    model_requires_max_completion_tokens,
+    model_supports_chat_completions_tools,
+    validate_reasoning_effort,
 )
 
 _logger = logging.getLogger(__name__)
-
-
-def _validate_reasoning_effort(reasoning_effort):
-    if reasoning_effort not in GPT_5_6_REASONING_EFFORTS:
-        allowed = ", ".join(sorted(GPT_5_6_REASONING_EFFORTS))
-        raise ValueError(
-            f"reasoning_effort must be one of {allowed}, got {reasoning_effort!r}"
-        )
 
 
 def _validate_verbosity(verbosity):
@@ -104,12 +98,19 @@ class AskLean:
                 )
 
         if effective_max_tokens is not None:
-            data["max_tokens"] = effective_max_tokens
+            if model_requires_max_completion_tokens(use_model):
+                data["max_completion_tokens"] = effective_max_tokens
+            else:
+                data["max_tokens"] = effective_max_tokens
 
         if stop is not None:
             data["stop"] = stop
 
         if tools is not None:
+            if not model_supports_chat_completions_tools(use_model):
+                raise ValueError(
+                    f"Model {use_model} does not support tool calling through Chat Completions"
+                )
             data["tools"] = tools
         if tool_choice is not None:
             data["tool_choice"] = tool_choice
@@ -122,7 +123,7 @@ class AskLean:
             data.update(additional_args)
 
         if reasoning_effort is not None:
-            _validate_reasoning_effort(reasoning_effort)
+            validate_reasoning_effort(use_model, reasoning_effort)
             if "reasoning_effort" in data:
                 _logger.warning(
                     "reasoning_effort overrides the existing reasoning_effort value"

@@ -7,20 +7,12 @@ from typing import Any, Dict, List, Optional, Union
 import requests
 from box import Box
 from poemai_utils.openai.openai_model import (
-    GPT_5_6_REASONING_EFFORTS,
     OPENAI_MODEL,
     OPENAI_TEXT_VERBOSITY_LEVELS,
+    validate_reasoning_effort,
 )
 
 _logger = logging.getLogger(__name__)
-
-
-def _validate_reasoning_effort(reasoning_effort: str) -> None:
-    if reasoning_effort not in GPT_5_6_REASONING_EFFORTS:
-        allowed = ", ".join(sorted(GPT_5_6_REASONING_EFFORTS))
-        raise ValueError(
-            f"reasoning_effort must be one of {allowed}, got {reasoning_effort!r}"
-        )
 
 
 def _validate_verbosity(verbosity: str) -> None:
@@ -298,6 +290,10 @@ class AskResponses:
 
         if reasoning is not None:
             if self._model_supports_reasoning(use_model):
+                if reasoning_effort is None and isinstance(reasoning, dict):
+                    direct_effort = reasoning.get("effort")
+                    if direct_effort is not None:
+                        validate_reasoning_effort(use_model, direct_effort)
                 data["reasoning"] = reasoning
             else:
                 _logger.warning(
@@ -318,7 +314,7 @@ class AskResponses:
             data.update(additional_args)
 
         if reasoning_effort is not None:
-            _validate_reasoning_effort(reasoning_effort)
+            validate_reasoning_effort(use_model, reasoning_effort)
             if self._model_supports_reasoning(use_model):
                 reasoning_config = data.get("reasoning", {})
                 if not isinstance(reasoning_config, dict):
