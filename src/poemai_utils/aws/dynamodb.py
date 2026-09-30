@@ -330,13 +330,27 @@ class DynamoDB:
                 _logger.error(f"Update failed for item {key}, response: {e.response}")
                 raise
 
-    def put_item(self, TableName, Item):
+    def put_item(
+        self,
+        TableName,
+        Item,
+        ConditionExpression=None,
+        ExpressionAttributeNames=None,
+        ExpressionAttributeValues=None,
+        ReturnValues=None,
+    ):
         """A proxy for boto3.dynamodb.table.put_item"""
 
-        response = self.dynamodb_client.put_item(
-            TableName=TableName,
-            Item=Item,
-        )
+        args = {"TableName": TableName, "Item": Item}
+        if ConditionExpression is not None:
+            args["ConditionExpression"] = ConditionExpression
+        if ExpressionAttributeNames is not None:
+            args["ExpressionAttributeNames"] = ExpressionAttributeNames
+        if ExpressionAttributeValues is not None:
+            args["ExpressionAttributeValues"] = ExpressionAttributeValues
+        if ReturnValues is not None:
+            args["ReturnValues"] = ReturnValues
+        response = self.dynamodb_client.put_item(**args)
 
         # check response for errors
         if response["ResponseMetadata"]["HTTPStatusCode"] != 200:
@@ -345,6 +359,33 @@ class DynamoDB:
             _logger.debug(f"Stored item {Item}, response: {response}")
 
         return response
+
+    def update_item(
+        self,
+        TableName,
+        Key,
+        UpdateExpression,
+        ConditionExpression=None,
+        ExpressionAttributeNames=None,
+        ExpressionAttributeValues=None,
+        ReturnValues=None,
+    ):
+        """Forward a conditional, single-item update using serialized attributes."""
+
+        args = {
+            "TableName": TableName,
+            "Key": Key,
+            "UpdateExpression": UpdateExpression,
+        }
+        if ConditionExpression is not None:
+            args["ConditionExpression"] = ConditionExpression
+        if ExpressionAttributeNames is not None:
+            args["ExpressionAttributeNames"] = ExpressionAttributeNames
+        if ExpressionAttributeValues is not None:
+            args["ExpressionAttributeValues"] = ExpressionAttributeValues
+        if ReturnValues is not None:
+            args["ReturnValues"] = ReturnValues
+        return self.dynamodb_client.update_item(**args)
 
     def get_item_by_pk_sk(self, table_name, pk, sk, consistent_read=False):
         response = self.get_item(
@@ -459,13 +500,27 @@ class DynamoDB:
         )
         return response
 
-    def delete_item(self, TableName, Key):
+    def delete_item(
+        self,
+        TableName,
+        Key,
+        ConditionExpression=None,
+        ExpressionAttributeNames=None,
+        ExpressionAttributeValues=None,
+        ReturnValues=None,
+    ):
         """A proxy for boto3.dynamodb.table.delete_item"""
 
-        response = self.dynamodb_client.delete_item(
-            TableName=TableName,
-            Key=Key,
-        )
+        args = {"TableName": TableName, "Key": Key}
+        if ConditionExpression is not None:
+            args["ConditionExpression"] = ConditionExpression
+        if ExpressionAttributeNames is not None:
+            args["ExpressionAttributeNames"] = ExpressionAttributeNames
+        if ExpressionAttributeValues is not None:
+            args["ExpressionAttributeValues"] = ExpressionAttributeValues
+        if ReturnValues is not None:
+            args["ReturnValues"] = ReturnValues
+        response = self.dynamodb_client.delete_item(**args)
 
         # check response for errors
         if response["ResponseMetadata"]["HTTPStatusCode"] != 200:

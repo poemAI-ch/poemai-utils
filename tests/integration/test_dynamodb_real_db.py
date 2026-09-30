@@ -4,7 +4,9 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import ClientError
 from poemai_utils.aws.dynamodb import DynamoDB
+from poemai_utils.aws.dynamodb_emulator import DynamoDBEmulator
 
 _logger = logging.getLogger(__name__)
 
@@ -17,30 +19,91 @@ TEST_ITEM = {
 }
 
 
-# this function will be run before all tests in this file
+def test_conditional_lease_predicate_matches_emulator(ddb):
+    """Run the same serialized claim against AWS and the in-memory emulator."""
+    key = {"pk": f"lease-test#{uuid.uuid4().hex}", "sk": "claim"}
+    serialized_key = DynamoDB.dict_to_item(key)
+    initial = {**key, "status": "queued", "lease_until": 10}
+    names = {"#status": "status", "#lease": "lease_until", "#owner": "owner"}
+    values = {
+        ":queued": {"S": "queued"},
+        ":old_lease": {"N": "10"},
+        ":now": {"N": "10"},
+        ":later": {"N": "20"},
+        ":owner": {"S": "worker-a"},
+    }
+    condition = "#status = :queued AND #lease = :old_lease AND #lease <= :now"
+    update = "SET #lease = :later, #owner = :owner"
+    emulator = DynamoDBEmulator(None)
+
+    try:
+        for backend in (ddb, emulator):
+            backend.put_item(TEST_TABLE_NAME, DynamoDB.dict_to_item(initial))
+            with pytest.raises(ClientError) as exc:
+                backend.update_item(
+                    TEST_TABLE_NAME,
+                    serialized_key,
+                    update,
+                    ConditionExpression=condition,
+                    ExpressionAttributeNames=names,
+                    ExpressionAttributeValues={**values, ":now": {"N": "5"}},
+                )
+            assert exc.value.response["Error"]["Code"] == (
+                "ConditionalCheckFailedException"
+            )
+            result = backend.update_item(
+                TEST_TABLE_NAME,
+                serialized_key,
+                update,
+                ConditionExpression=condition,
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+            assert DynamoDB.item_to_dict(result["Attributes"]) == {
+                **initial,
+                "lease_until": 20,
+                "owner": "worker-a",
+            }
+            with pytest.raises(ClientError) as exc:
+                backend.update_item(
+                    TEST_TABLE_NAME,
+                    serialized_key,
+                    update,
+                    ConditionExpression=condition,
+                    ExpressionAttributeNames=names,
+                    ExpressionAttributeValues=values,
+                )
+            assert exc.value.response["Error"]["Code"] == (
+                "ConditionalCheckFailedException"
+            )
+    finally:
+        ddb.delete_item(TEST_TABLE_NAME, serialized_key)
+
+
+def _assert_table_empty(ddb):
+    response = ddb.dynamodb_client.scan(
+        TableName=TEST_TABLE_NAME,
+        ProjectionExpression="pk",
+        Limit=1,
+        ConsistentRead=True,
+    )
+    assert not response.get("Items"), (
+        f"{TEST_TABLE_NAME} must be empty before and after the integration tests. "
+        "Run tests/integration/empty_dynamodb_real_db.py --apply to clear it."
+    )
+
+
 def setup_module():
-    # store the test item, if not present
     ddb = create_dynamo_db()
-    if ddb.get_item_by_pk_sk(TEST_TABLE_NAME, TEST_ITEM["pk"], TEST_ITEM["sk"]) is None:
-        ddb.store_item(TEST_TABLE_NAME, TEST_ITEM)
+    _assert_table_empty(ddb)
+    ddb.store_item(TEST_TABLE_NAME, TEST_ITEM)
 
 
-# this function will be run after all tests in this file
 def teardown_module():
     ddb = create_dynamo_db()
-    # delete the test item, if present
-    if (
-        ddb.get_item_by_pk_sk(TEST_TABLE_NAME, TEST_ITEM["pk"], TEST_ITEM["sk"])
-        is not None
-    ):
-        ddb.delete_item_by_pk_sk(TEST_TABLE_NAME, TEST_ITEM["pk"], TEST_ITEM["sk"])
-
-    # delete all items with pk in primary key
-    items_to_delete = ddb.scan_for_items_by_pk_sk(
-        TEST_TABLE_NAME, pk_contains="pk", sk_contains=None
-    )
-    for item in items_to_delete:
-        ddb.delete_item_by_pk_sk(TEST_TABLE_NAME, item["pk"], item["sk"])
+    ddb.delete_item_by_pk_sk(TEST_TABLE_NAME, TEST_ITEM["pk"], TEST_ITEM["sk"])
+    _assert_table_empty(ddb)
 
 
 def test_store_item(ddb: DynamoDB):
@@ -390,7 +453,22 @@ def test_get_paginated_items_special_format(ddb: DynamoDB):
 
 @pytest.fixture
 def ddb():
-    return create_dynamo_db()
+    db = create_dynamo_db()
+    yield db
+    paginator = db.dynamodb_client.get_paginator("scan")
+    test_keys = []
+    for page in paginator.paginate(
+        TableName=TEST_TABLE_NAME,
+        ProjectionExpression="pk, sk",
+        ConsistentRead=True,
+    ):
+        for item in page["Items"]:
+            key = {"pk": item["pk"]["S"], "sk": item["sk"]["S"]}
+            if key != {"pk": TEST_ITEM["pk"], "sk": TEST_ITEM["sk"]}:
+                test_keys.append(key)
+    with db.dynamodb_resource.Table(TEST_TABLE_NAME).batch_writer() as batch:
+        for key in test_keys:
+            batch.delete_item(Key=key)
 
 
 def create_dynamo_db():
@@ -647,7 +725,6 @@ def test_get_paginated_items_starting_at_pk_sk(ddb: DynamoDB):
 
 
 def test_paginated_items_starting_at_pk_sk_sorting(ddb: DynamoDB):
-
     nun_pks = 5
     num_sks = 5
 
@@ -660,34 +737,33 @@ def test_paginated_items_starting_at_pk_sk_sorting(ddb: DynamoDB):
 
             pks_sks.append((pk, sk))
 
-    for i, (pk, sk) in enumerate(pks_sks):
-        ddb.store_item(
-            TEST_TABLE_NAME,
-            {"pk": pk, "sk": sk, "data": f"Item{i}"},
-        )
-
-    sorted_pks_sks = sorted(pks_sks)
-
-    by_pk = defaultdict(list)
-
-    for pk, sk in sorted_pks_sks:
-        by_pk[pk].append((pk, sk))
-
-    for pk, keys_list in by_pk.items():
-
-        for i, start_sk in enumerate([kli[1] for kli in keys_list]):
-
-            paginated_items = ddb.get_paginated_items_starting_at_pk_sk(
-                TEST_TABLE_NAME, pk, start_sk
+    try:
+        for i, (pk, sk) in enumerate(pks_sks):
+            ddb.store_item(
+                TEST_TABLE_NAME,
+                {"pk": pk, "sk": sk, "data": f"Item{i}"},
             )
 
-            paginated_items_list = list(paginated_items)
+        sorted_pks_sks = sorted(pks_sks)
+        by_pk = defaultdict(list)
+        for pk, sk in sorted_pks_sks:
+            by_pk[pk].append((pk, sk))
 
-            assert len(paginated_items_list) == len(keys_list) - i
+        for pk, keys_list in by_pk.items():
+            for i, start_sk in enumerate([key[1] for key in keys_list]):
+                paginated_items = ddb.get_paginated_items_starting_at_pk_sk(
+                    TEST_TABLE_NAME, pk, start_sk
+                )
+                paginated_items_list = list(paginated_items)
 
-            for j, item in enumerate(paginated_items_list):
-                assert item["pk"] == pk
-                assert item["sk"] == keys_list[i + j][1]
+                assert len(paginated_items_list) == len(keys_list) - i
+
+                for j, item in enumerate(paginated_items_list):
+                    assert item["pk"] == pk
+                    assert item["sk"] == keys_list[i + j][1]
+    finally:
+        for pk, sk in pks_sks:
+            ddb.delete_item_by_pk_sk(TEST_TABLE_NAME, pk, sk)
 
 
 def test_query_sort_key_pagination(ddb: DynamoDB):

@@ -689,7 +689,9 @@ class DynamoDBEmulator:
             self.data_table = {}
             self.index_table = {}
             self.is_sqlite = False
-        self.lock = threading.Lock()
+        # Conditional checks and their mutations must use the same item lock.
+        # The low-level proxies call the existing store/delete methods under it.
+        self.lock = threading.RLock()
         self.enforce_index_existence = enforce_index_existence
         self.indexes = (
             {}
@@ -772,17 +774,18 @@ class DynamoDBEmulator:
                 retval[sk_key] = sk
             yield {**retval, **v}
 
-    def store_item(self, table_name, item):
+    def store_item(self, table_name, item, validate_names=True):
         if self.log_access:
             _logger.info(f"Storing item in table {table_name}: {item}")
 
         # Validate attribute names against DynamoDB reserved keywords
         # Allow certain keywords for item storage but not for expressions
-        validate_attribute_names(
-            item,
-            f"put_item for table '{table_name}'",
-            allowed_keywords=self.allowed_reserved_keywords,
-        )
+        if validate_names:
+            validate_attribute_names(
+                item,
+                f"put_item for table '{table_name}'",
+                allowed_keywords=self.allowed_reserved_keywords,
+            )
 
         with self.lock:
             pk_key, sk_key = self._get_key_names(table_name)
@@ -975,16 +978,71 @@ class DynamoDBEmulator:
             self._commit()
 
     @staticmethod
-    def _transaction_attribute_name(token, expression_attribute_names):
-        return expression_attribute_names.get(token, token)
-
-    @staticmethod
     def _transaction_attribute_value(token, expression_attribute_values):
         if token not in expression_attribute_values:
             raise ValueError(f"Missing transaction expression value {token}")
         return DynamoDB.ddb_type_deserializer.deserialize(
             expression_attribute_values[token]
         )
+
+    @staticmethod
+    def _expression_parts(expression, operator):
+        """Split AND/OR without splitting parenthesized predicates."""
+        parts = []
+        depth = 0
+        start = 0
+        for match in re.finditer(
+            r"\(|\)|(?<!\S)AND(?!\S)|(?<!\S)OR(?!\S)", expression, re.I
+        ):
+            token = match.group()
+            if token == "(":
+                depth += 1
+            elif token == ")":
+                depth -= 1
+            elif depth == 0 and token.upper() == operator:
+                parts.append(expression[start : match.start()].strip())
+                start = match.end()
+        parts.append(expression[start:].strip())
+        return parts
+
+    @staticmethod
+    def _expression_path(token, names):
+        path = []
+        for part in token.strip().split("."):
+            if part.startswith("#") and part not in names:
+                raise ValueError(f"Missing expression attribute name {part}")
+            path.append(names.get(part, part))
+        return path
+
+    @classmethod
+    def _expression_get(cls, item, token, names):
+        value = item
+        for part in cls._expression_path(token, names):
+            if not isinstance(value, dict) or part not in value:
+                return False, None
+            value = value[part]
+        return True, value
+
+    @classmethod
+    def _expression_set(cls, item, token, names, value):
+        path = cls._expression_path(token, names)
+        parent = item
+        for part in path[:-1]:
+            if part not in parent or not isinstance(parent[part], dict):
+                raise ValueError(f"Missing update document path: {token}")
+            parent = parent[part]
+        parent[path[-1]] = value
+
+    @classmethod
+    def _expression_remove(cls, item, token, names):
+        path = cls._expression_path(token, names)
+        parent = item
+        for part in path[:-1]:
+            if not isinstance(parent, dict) or part not in parent:
+                return
+            parent = parent[part]
+        if isinstance(parent, dict):
+            parent.pop(path[-1], None)
 
     @classmethod
     def _transaction_condition_matches(
@@ -999,43 +1057,60 @@ class DynamoDBEmulator:
 
         names = expression_attribute_names or {}
         values = expression_attribute_values or {}
-        conditions = re.split(r"\s+AND\s+", condition_expression, flags=re.I)
-        for condition in conditions:
-            condition = condition.strip()
-            match = re.fullmatch(
-                r"attribute_not_exists\(([^)]+)\)", condition, flags=re.I
-            )
-            if match:
-                attribute_name = cls._transaction_attribute_name(
-                    match.group(1).strip(), names
+        condition = condition_expression.strip()
+        if condition.startswith("(") and condition.endswith(")"):
+            depth = 0
+            encloses_whole_expression = True
+            for index, char in enumerate(condition):
+                depth += (char == "(") - (char == ")")
+                if depth == 0 and index != len(condition) - 1:
+                    encloses_whole_expression = False
+                    break
+            if encloses_whole_expression:
+                return cls._transaction_condition_matches(
+                    item, condition[1:-1], names, values
                 )
-                if item is not None and attribute_name in item:
-                    return False
-                continue
+        for operator in ("OR", "AND"):
+            parts = cls._expression_parts(condition, operator)
+            if len(parts) > 1:
+                matches = [
+                    cls._transaction_condition_matches(item, part, names, values)
+                    for part in parts
+                ]
+                return any(matches) if operator == "OR" else all(matches)
 
-            match = re.fullmatch(r"attribute_exists\(([^)]+)\)", condition, flags=re.I)
-            if match:
-                attribute_name = cls._transaction_attribute_name(
-                    match.group(1).strip(), names
-                )
-                if item is None or attribute_name not in item:
-                    return False
-                continue
+        match = re.fullmatch(r"attribute_not_exists\(([^)]+)\)", condition, flags=re.I)
+        if match:
+            return not cls._expression_get(item, match.group(1), names)[0]
 
-            match = re.fullmatch(r"([^\s]+)\s*=\s*(:[A-Za-z0-9_]+)", condition)
-            if match:
-                attribute_name = cls._transaction_attribute_name(match.group(1), names)
-                expected_value = cls._transaction_attribute_value(
-                    match.group(2), values
-                )
-                if item is None or item.get(attribute_name) != expected_value:
-                    return False
-                continue
+        match = re.fullmatch(r"attribute_exists\(([^)]+)\)", condition, flags=re.I)
+        if match:
+            return cls._expression_get(item, match.group(1), names)[0]
 
-            raise NotImplementedError(
-                f"Unsupported transaction condition: {condition_expression}"
-            )
-        return True
+        match = re.fullmatch(
+            r"([^\s]+)\s*(=|<>|<=|>=|<|>)\s*(:[A-Za-z0-9_]+)", condition
+        )
+        if match:
+            exists, actual = cls._expression_get(item, match.group(1), names)
+            expected = cls._transaction_attribute_value(match.group(3), values)
+            if not exists:
+                return False
+            comparison = match.group(2)
+            if comparison == "=":
+                return actual == expected
+            if comparison == "<>":
+                return actual != expected
+            if comparison == "<":
+                return actual < expected
+            if comparison == "<=":
+                return actual <= expected
+            if comparison == ">":
+                return actual > expected
+            return actual >= expected
+
+        raise NotImplementedError(
+            f"Unsupported transaction condition: {condition_expression}"
+        )
 
     @classmethod
     def _apply_transaction_update(
@@ -1044,6 +1119,7 @@ class DynamoDBEmulator:
         update_expression,
         expression_attribute_names,
         expression_attribute_values,
+        touched=None,
     ):
         if not update_expression:
             raise NotImplementedError(
@@ -1052,25 +1128,66 @@ class DynamoDBEmulator:
 
         names = expression_attribute_names or {}
         values = expression_attribute_values or {}
-        clauses = re.split(
-            r"\s+(?=REMOVE\s)", update_expression, maxsplit=1, flags=re.I
-        )
+        clauses = re.split(r"\s+(?=REMOVE\s)", update_expression, 1, re.I)
         set_clause = clauses[0]
         remove_clause = clauses[1] if len(clauses) == 2 else None
+        original = copy.deepcopy(item)
 
         if set_clause.upper().startswith("SET "):
-            for assignment in set_clause[4:].split(","):
-                match = re.fullmatch(
-                    r"\s*([^\s]+)\s*=\s*(:[A-Za-z0-9_]+)\s*", assignment
-                )
+            # Commas inside if_not_exists() are not assignment separators.
+            assignments = []
+            depth = 0
+            start = 0
+            for index, char in enumerate(set_clause[4:]):
+                depth += (char == "(") - (char == ")")
+                if char == "," and depth == 0:
+                    assignments.append(set_clause[4:][start:index].strip())
+                    start = index + 1
+            assignments.append(set_clause[4:][start:].strip())
+            for assignment in assignments:
+                match = re.fullmatch(r"([^\s]+)\s*=\s*(.+)", assignment)
                 if not match:
                     raise NotImplementedError(
                         f"Unsupported transaction assignment: {assignment}"
                     )
-                attribute_name = cls._transaction_attribute_name(match.group(1), names)
-                item[attribute_name] = cls._transaction_attribute_value(
-                    match.group(2), values
+                target, source = match.groups()
+                direct = re.fullmatch(r":[A-Za-z0-9_]+", source)
+                increment = re.fullmatch(r"([^\s]+)\s*\+\s*(:[A-Za-z0-9_]+)", source)
+                initial_increment = re.fullmatch(
+                    r"if_not_exists\(([^,]+),\s*(:[A-Za-z0-9_]+)\)\s*"
+                    r"\+\s*(:[A-Za-z0-9_]+)",
+                    source,
+                    re.I,
                 )
+                if direct:
+                    value = cls._transaction_attribute_value(source, values)
+                elif initial_increment:
+                    exists, value = cls._expression_get(
+                        original, initial_increment.group(1), names
+                    )
+                    if not exists:
+                        value = cls._transaction_attribute_value(
+                            initial_increment.group(2), values
+                        )
+                    value += cls._transaction_attribute_value(
+                        initial_increment.group(3), values
+                    )
+                elif increment:
+                    exists, value = cls._expression_get(
+                        original, increment.group(1), names
+                    )
+                    if not exists:
+                        raise ValueError(f"Missing increment attribute: {source}")
+                    value += cls._transaction_attribute_value(
+                        increment.group(2), values
+                    )
+                else:
+                    raise NotImplementedError(
+                        f"Unsupported transaction assignment: {assignment}"
+                    )
+                cls._expression_set(item, target, names, value)
+                if touched is not None:
+                    touched.add(tuple(cls._expression_path(target, names)))
         elif set_clause.upper().startswith("REMOVE "):
             remove_clause = set_clause
         else:
@@ -1080,9 +1197,176 @@ class DynamoDBEmulator:
 
         if remove_clause is not None:
             for token in remove_clause[7:].split(","):
-                attribute_name = cls._transaction_attribute_name(token.strip(), names)
-                item.pop(attribute_name, None)
+                cls._expression_remove(item, token, names)
+                if touched is not None:
+                    touched.add(tuple(cls._expression_path(token, names)))
         return item
+
+    @staticmethod
+    def _item_error(code, operation, message):
+        return ClientError(
+            {
+                "Error": {"Code": code, "Message": message},
+                "ResponseMetadata": {"HTTPStatusCode": 400},
+            },
+            operation,
+        )
+
+    def _item_key(self, table_name, item):
+        pk_name, sk_name = self._get_key_names(table_name)
+        pk = item[pk_name]
+        sk = item[sk_name] if sk_name else ""
+        return pk, sk, self._get_composite_key(table_name, pk, sk)
+
+    def _existing_item(self, composite_key):
+        serialized = self.data_table.get(composite_key)
+        return DynamoDB.item_to_dict(serialized["M"]) if serialized else None
+
+    def _check_item_condition(self, existing, condition, names, values, operation):
+        try:
+            matches = self._transaction_condition_matches(
+                existing, condition, names, values
+            )
+        except (NotImplementedError, ValueError, TypeError, KeyError) as exc:
+            raise self._item_error("ValidationException", operation, str(exc)) from exc
+        if not matches:
+            raise self._item_error(
+                "ConditionalCheckFailedException",
+                operation,
+                "The conditional request failed",
+            )
+
+    @staticmethod
+    def _item_response(old, new, return_values, operation, changed=None):
+        allowed = {
+            "PutItem": {"NONE", "ALL_OLD"},
+            "DeleteItem": {"NONE", "ALL_OLD"},
+            "UpdateItem": {"NONE", "ALL_OLD", "ALL_NEW", "UPDATED_OLD", "UPDATED_NEW"},
+        }
+        if return_values is not None and return_values not in allowed[operation]:
+            raise DynamoDBEmulator._item_error(
+                "ValidationException",
+                operation,
+                f"Invalid ReturnValues: {return_values}",
+            )
+        response = {"ResponseMetadata": {"HTTPStatusCode": 200}}
+        attributes = None
+        if return_values == "ALL_OLD":
+            attributes = old
+        elif return_values == "ALL_NEW":
+            attributes = new
+        elif return_values in ("UPDATED_OLD", "UPDATED_NEW"):
+            source = old if return_values == "UPDATED_OLD" else new
+            attributes = {}
+            for path in changed or ():
+                original = source
+                for part in path:
+                    if not isinstance(original, dict) or part not in original:
+                        break
+                    original = original[part]
+                else:
+                    projected = attributes
+                    for part in path[:-1]:
+                        projected = projected.setdefault(part, {})
+                    projected[path[-1]] = original
+        if attributes:
+            response["Attributes"] = DynamoDB.dict_to_item(attributes)
+        return response
+
+    def put_item(
+        self,
+        TableName,
+        Item,
+        ConditionExpression=None,
+        ExpressionAttributeNames=None,
+        ExpressionAttributeValues=None,
+        ReturnValues=None,
+    ):
+        native_item = DynamoDB.item_to_dict(Item)
+        _, _, composite_key = self._item_key(TableName, native_item)
+        with self.lock:
+            existing = self._existing_item(composite_key)
+            self._check_item_condition(
+                existing,
+                ConditionExpression,
+                ExpressionAttributeNames,
+                ExpressionAttributeValues,
+                "PutItem",
+            )
+            response = self._item_response(
+                existing, native_item, ReturnValues, "PutItem"
+            )
+            self.store_item(TableName, native_item, validate_names=False)
+            return response
+
+    def update_item(
+        self,
+        TableName,
+        Key,
+        UpdateExpression,
+        ConditionExpression=None,
+        ExpressionAttributeNames=None,
+        ExpressionAttributeValues=None,
+        ReturnValues=None,
+    ):
+        native_key = DynamoDB.item_to_dict(Key)
+        _, _, composite_key = self._item_key(TableName, native_key)
+        with self.lock:
+            existing = self._existing_item(composite_key)
+            self._check_item_condition(
+                existing,
+                ConditionExpression,
+                ExpressionAttributeNames,
+                ExpressionAttributeValues,
+                "UpdateItem",
+            )
+            updated = copy.deepcopy(existing or native_key)
+            touched = set()
+            try:
+                self._apply_transaction_update(
+                    updated,
+                    UpdateExpression,
+                    ExpressionAttributeNames,
+                    ExpressionAttributeValues,
+                    touched,
+                )
+                if self._item_key(TableName, updated) != self._item_key(
+                    TableName, native_key
+                ):
+                    raise ValueError("UpdateExpression cannot change the item key")
+            except (NotImplementedError, ValueError, TypeError, KeyError) as exc:
+                raise self._item_error(
+                    "ValidationException", "UpdateItem", str(exc)
+                ) from exc
+            response = self._item_response(
+                existing, updated, ReturnValues, "UpdateItem", touched
+            )
+            self.store_item(TableName, updated, validate_names=False)
+            return response
+
+    def delete_item(
+        self,
+        TableName,
+        Key,
+        ConditionExpression=None,
+        ExpressionAttributeNames=None,
+        ExpressionAttributeValues=None,
+        ReturnValues=None,
+    ):
+        native_key = DynamoDB.item_to_dict(Key)
+        pk, sk, composite_key = self._item_key(TableName, native_key)
+        with self.lock:
+            existing = self._existing_item(composite_key)
+            self._check_item_condition(
+                existing,
+                ConditionExpression,
+                ExpressionAttributeNames,
+                ExpressionAttributeValues,
+                "DeleteItem",
+            )
+            response = self._item_response(existing, None, ReturnValues, "DeleteItem")
+            self.delete_item_by_pk_sk(TableName, pk, sk)
+            return response
 
     @staticmethod
     def _transaction_cancelled(item_count, failed_index):
