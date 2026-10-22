@@ -1,6 +1,38 @@
 from decimal import Decimal
 
-from poemai_utils.basic_types_utils import replace_floats_with_decimal
+from poemai_utils.basic_types_utils import (
+    replace_decimal_with_number,
+    replace_decimal_with_string,
+    replace_floats_with_decimal,
+)
+
+
+def test_replace_decimal_with_number_preserves_numeric_and_text_contracts():
+    original = {
+        "count": Decimal("2.0"),
+        "large_integer": Decimal("9007199254740993"),
+        "nested": [Decimal("-12.5"), {"zero": Decimal("0"), "value": Decimal("0.125")}],
+        "unchanged": ["007", "12.5", True, False, None, 3, 1.25],
+    }
+    result = replace_decimal_with_number(original)
+    assert result == {
+        "count": 2,
+        "large_integer": 9007199254740993,
+        "nested": [-12.5, {"zero": 0, "value": 0.125}],
+        "unchanged": ["007", "12.5", True, False, None, 3, 1.25],
+    }
+    assert type(result["count"]) is int
+    assert type(result["nested"][0]) is float
+    assert type(result["nested"][1]["zero"]) is int
+    assert isinstance(original["count"], Decimal)
+    assert replace_decimal_with_number(Decimal("-3")) == -3
+    assert replace_decimal_with_number(Decimal("1.5")) == 1.5
+
+
+def test_replace_decimal_with_string_keeps_existing_string_contract():
+    assert replace_decimal_with_string(
+        {"values": [Decimal("2.0"), {"fraction": Decimal("-12.5")}], "id": "007"}
+    ) == {"values": ["2.0", {"fraction": "-12.5"}], "id": "007"}
 
 
 def test_replace_floats_with_decimal():

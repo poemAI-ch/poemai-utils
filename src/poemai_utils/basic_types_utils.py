@@ -102,6 +102,25 @@ def replace_floats_with_decimal(obj):
         return obj
 
 
+def replace_decimal_with_number(obj):
+    """Recursively convert Decimal values to native numbers in dicts and lists.
+
+    Integral values become int; fractional values become float with normal
+    float precision. Other values, including numeric strings, are unchanged.
+    Use replace_decimal_with_string when decimal precision must stay textual.
+    """
+    if isinstance(obj, dict):
+        return {key: replace_decimal_with_number(value) for key, value in obj.items()}
+    elif isinstance(obj, list):
+        return [replace_decimal_with_number(element) for element in obj]
+    elif isinstance(obj, Decimal):
+        if obj == obj.to_integral_value():
+            return int(obj)
+        return float(obj)
+    else:
+        return obj
+
+
 def replace_decimal_with_string(obj):
     """
     Recursively replaces Decimal values in nested structures (lists, dictionaries)
