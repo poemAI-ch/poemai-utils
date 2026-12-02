@@ -11,6 +11,7 @@ from poemai_utils.openai.llm_answer_cache import LLMAnswerCache
 from poemai_utils.openai.openai_model import (
     OPENAI_MODEL,
     OPENAI_TEXT_VERBOSITY_LEVELS,
+    prepare_openai_request,
     validate_reasoning_effort,
 )
 from poemai_utils.utils_config import get_config_by_key
@@ -182,6 +183,8 @@ class Ask:
             if "verbosity" in args:
                 _logger.warning("verbosity overrides the existing verbosity value")
             args["verbosity"] = verbosity
+
+        args = prepare_openai_request(self.model, AIApiType.CHAT_COMPLETIONS, args)
 
         try:
             # Handle poemai_max_tokens - platform-agnostic token limiting
@@ -693,6 +696,8 @@ class AsyncOpenai:
             data["max_completion_tokens"] = max_tokens
         else:
             data["max_tokens"] = max_tokens
+
+        data = prepare_openai_request(self.model, AIApiType.CHAT_COMPLETIONS, data)
 
         full_text = ""
         usage_data = None

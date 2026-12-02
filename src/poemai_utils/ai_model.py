@@ -134,17 +134,20 @@ class AIModel(metaclass=ModelMeta):
 
     @classmethod
     def find_model(cls, model_key: str) -> "AIModel":
-        if "." in model_key:
-            model_key = model_key.split(".")[-1]
-        for model in cls:
-            if model.name == model_key:
-                return model
-            if hasattr(model, "model_key") and model.model_key == model_key:
-                return model
-            if hasattr(model, "value") and model.value == model_key:
-                return model
-            if model.name.lower() == model_key.lower():
-                return model
+        # Match complete IDs before removing optional realm/namespace prefixes:
+        # dots can be part of a model version as well as namespace separators.
+        parts = model_key.split(".")
+        for index in range(len(parts)):
+            candidate = ".".join(parts[index:])
+            for model in cls:
+                if model.name == candidate:
+                    return model
+                if hasattr(model, "model_key") and model.model_key == candidate:
+                    return model
+                if hasattr(model, "value") and model.value == candidate:
+                    return model
+                if model.name.lower() == candidate.lower():
+                    return model
         raise ValueError(f"Unknown model_key: {model_key}")
 
     @classmethod

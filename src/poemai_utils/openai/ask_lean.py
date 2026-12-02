@@ -5,11 +5,12 @@ from typing import Any, Dict, List, Optional, Union
 
 import requests
 from box import Box
+from poemai_utils.ai_model import AIApiType
 from poemai_utils.openai.openai_model import (
     OPENAI_MODEL,
     OPENAI_TEXT_VERBOSITY_LEVELS,
     model_requires_max_completion_tokens,
-    model_supports_chat_completions_tools,
+    prepare_openai_request,
     validate_reasoning_effort,
 )
 
@@ -107,10 +108,6 @@ class AskLean:
             data["stop"] = stop
 
         if tools is not None:
-            if not model_supports_chat_completions_tools(use_model):
-                raise ValueError(
-                    f"Model {use_model} does not support tool calling through Chat Completions"
-                )
             data["tools"] = tools
         if tool_choice is not None:
             data["tool_choice"] = tool_choice
@@ -135,6 +132,8 @@ class AskLean:
             if "verbosity" in data:
                 _logger.warning("verbosity overrides the existing verbosity value")
             data["verbosity"] = verbosity
+
+        data = prepare_openai_request(use_model, AIApiType.CHAT_COMPLETIONS, data)
 
         for attempt in range(self.max_retries):
             try:
