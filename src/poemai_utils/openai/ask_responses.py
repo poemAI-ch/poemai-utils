@@ -6,9 +6,11 @@ from typing import Any, Dict, List, Optional, Union
 
 import requests
 from box import Box
+from poemai_utils.ai_model import AIApiType
 from poemai_utils.openai.openai_model import (
     OPENAI_MODEL,
     OPENAI_TEXT_VERBOSITY_LEVELS,
+    prepare_openai_request,
     validate_reasoning_effort,
 )
 
@@ -290,10 +292,6 @@ class AskResponses:
 
         if reasoning is not None:
             if self._model_supports_reasoning(use_model):
-                if reasoning_effort is None and isinstance(reasoning, dict):
-                    direct_effort = reasoning.get("effort")
-                    if direct_effort is not None:
-                        validate_reasoning_effort(use_model, direct_effort)
                 data["reasoning"] = reasoning
             else:
                 _logger.warning(
@@ -341,6 +339,8 @@ class AskResponses:
             if "verbosity" in text_config:
                 _logger.warning("verbosity overrides the existing text.verbosity value")
             data["text"] = {**text_config, "verbosity": verbosity}
+
+        data = prepare_openai_request(use_model, AIApiType.RESPONSES, data)
 
         _logger.debug(
             f"Sending data to api:\n{json.dumps(data, indent=2, ensure_ascii=False)}"

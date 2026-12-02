@@ -190,3 +190,24 @@ def test_custom_embedding_model():
     AIModel.register_realm([custom_model_2], "custom_realm_2")
 
     assert AIModel.CUSTOM_EMBEDDING_MODEL_2.is_embedding_model()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "gpt-6.2-astra",
+        "openai.gpt-6.2-astra",
+        "something.else.gpt-6.2-astra",
+        "GPT_6_2_ASTRA",
+        "openai.GPT_6_2_ASTRA",
+    ],
+)
+def test_find_model_preserves_dots_in_model_versions(key):
+    AIModel.register_realm(
+        [
+            {"name": "GPT_6_2_ASTRA", "model_key": "gpt-6.2-astra"},
+            {"name": "ASTRA_SUFFIX", "model_key": "2-astra"},
+        ],
+        "openai",
+    )
+    assert AIModel.find_model(key).name == "GPT_6_2_ASTRA"

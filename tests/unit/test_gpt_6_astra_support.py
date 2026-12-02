@@ -64,7 +64,17 @@ def test_gpt_6_astra_chat_completions_forwards_supported_controls():
 
 
 @pytest.mark.asyncio
-async def test_gpt_6_astra_async_chat_omits_temperature_and_uses_completion_tokens():
+@pytest.mark.parametrize(
+    "model",
+    [
+        ASTRA,
+        OPENAI_MODEL.GPT_6_2_ASTRA,
+        OPENAI_MODEL.GPT_6_2_SOL,
+        OPENAI_MODEL.GPT_6_1_TERRA,
+        OPENAI_MODEL.GPT_6_LUNA,
+    ],
+)
+async def test_gpt_6_async_chat_omits_temperature_and_uses_completion_tokens(model):
     async_client = MagicMock()
     async_client.__aenter__.return_value = async_client
     async_client.__aexit__.return_value = None
@@ -82,7 +92,7 @@ async def test_gpt_6_astra_async_chat_omits_temperature_and_uses_completion_toke
     httpx_mock.AsyncClient.return_value = async_client
 
     with patch("openai.OpenAI"):
-        ask = Ask(model=ASTRA, openai_api_key="test-key")
+        ask = Ask(model=model, openai_api_key="test-key")
     ask.async_openai.httpx = httpx_mock
 
     chunks = [
@@ -92,7 +102,7 @@ async def test_gpt_6_astra_async_chat_omits_temperature_and_uses_completion_toke
 
     assert chunks == [{"content": "ASTRA_OK"}]
     request = json.loads(async_client.stream.call_args.kwargs["content"])
-    assert request["model"] == ASTRA.model_key
+    assert request["model"] == model.model_key
     assert request["reasoning_effort"] == "low"
     assert request["max_completion_tokens"] == 600
     assert "max_tokens" not in request
