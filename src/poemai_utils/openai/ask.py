@@ -12,7 +12,6 @@ from poemai_utils.openai.openai_model import (
     OPENAI_MODEL,
     OPENAI_TEXT_VERBOSITY_LEVELS,
     prepare_openai_request,
-    validate_reasoning_effort,
 )
 from poemai_utils.utils_config import get_config_by_key
 
@@ -137,8 +136,13 @@ class Ask:
         reasoning_effort=None,
         verbosity=None,
     ):
-        if not AIApiType.CHAT_COMPLETIONS in self.model.api_types:
-            raise ValueError(f"Model {self.model} does not support chat completions")
+        use_model = self.model
+        if additional_args and "model" in additional_args:
+            additional_args = dict(additional_args)
+            model_id = additional_args.pop("model")
+            use_model = OPENAI_MODEL.by_model_key(model_id)
+        if not AIApiType.CHAT_COMPLETIONS in use_model.api_types:
+            raise ValueError(f"Model {use_model} does not support chat completions")
 
         message_list = self._calculate_messages_for_chat(
             prompt, system_prompt, messages
@@ -160,8 +164,8 @@ class Ask:
         if temperature is not None:
             # Check if the model supports temperature parameter
             if (
-                hasattr(self.model, "supports_temperature")
-                and not self.model.supports_temperature
+                hasattr(use_model, "supports_temperature")
+                and not use_model.supports_temperature
             ):
                 # Skip adding temperature for models that don't support it
                 pass
@@ -171,7 +175,6 @@ class Ask:
             args.update(additional_args)
 
         if reasoning_effort is not None:
-            validate_reasoning_effort(self.model, reasoning_effort)
             if "reasoning_effort" in args:
                 _logger.warning(
                     "reasoning_effort overrides the existing reasoning_effort value"
@@ -184,7 +187,12 @@ class Ask:
                 _logger.warning("verbosity overrides the existing verbosity value")
             args["verbosity"] = verbosity
 
-        args = prepare_openai_request(self.model, AIApiType.CHAT_COMPLETIONS, args)
+        args = prepare_openai_request(
+            use_model,
+            AIApiType.CHAT_COMPLETIONS,
+            args,
+            requested_reasoning_effort=reasoning_effort,
+        )
 
         try:
             # Handle poemai_max_tokens - platform-agnostic token limiting
@@ -202,17 +210,17 @@ class Ask:
                     )
 
             if effective_max_tokens is not None:
-                if self.model.requires_max_completion_tokens:
+                if use_model.requires_max_completion_tokens:
                     args["max_completion_tokens"] = effective_max_tokens
                 else:
                     args["max_tokens"] = effective_max_tokens
 
             _logger.debug(
-                f"Calling chat completions with model {self.model}, messages: {message_list}, temperature: {temperature}, args: {args}"
+                f"Calling chat completions with model {use_model}, messages: {message_list}, temperature: {temperature}, args: {args}"
             )
             response_raw = self.client.chat.completions.create(
                 messages=message_list,
-                model=self.model.model_key,
+                model=use_model.model_key,
                 **args,
             )
             _logger.debug(f"Response raw: {response_raw}")
@@ -685,7 +693,6 @@ class AsyncOpenai:
             data["stop"] = stop
 
         if reasoning_effort is not None:
-            validate_reasoning_effort(self.model, reasoning_effort)
             data["reasoning_effort"] = reasoning_effort
 
         if verbosity is not None:
@@ -697,7 +704,12 @@ class AsyncOpenai:
         else:
             data["max_tokens"] = max_tokens
 
-        data = prepare_openai_request(self.model, AIApiType.CHAT_COMPLETIONS, data)
+        data = prepare_openai_request(
+            self.model,
+            AIApiType.CHAT_COMPLETIONS,
+            data,
+            requested_reasoning_effort=reasoning_effort,
+        )
 
         full_text = ""
         usage_data = None

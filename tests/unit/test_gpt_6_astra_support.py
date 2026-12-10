@@ -171,7 +171,7 @@ def test_gpt_6_astra_rejects_none_reasoning_effort(call):
 
 
 def test_gpt_6_astra_chat_completions_rejects_typed_tools():
-    with pytest.raises(ValueError, match="does not support tool calling"):
+    with pytest.raises(ValueError, match="with function tools"):
         AskLean(openai_api_key="test-key", model=ASTRA).ask(
             messages=[{"role": "user", "content": "test"}],
             tools=[{"type": "function", "function": {"name": "get_status"}}],

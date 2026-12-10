@@ -11,7 +11,6 @@ from poemai_utils.openai.openai_model import (
     OPENAI_MODEL,
     OPENAI_TEXT_VERBOSITY_LEVELS,
     prepare_openai_request,
-    validate_reasoning_effort,
 )
 
 _logger = logging.getLogger(__name__)
@@ -193,7 +192,9 @@ class AskResponses:
         Returns:
             Response object with output_text attribute and id for stateful conversations
         """
-        use_model = model if model is not None else self.model
+        use_model = (additional_args or {}).get(
+            "model", model if model is not None else self.model
+        )
 
         headers = {
             "Content-Type": "application/json",
@@ -312,7 +313,6 @@ class AskResponses:
             data.update(additional_args)
 
         if reasoning_effort is not None:
-            validate_reasoning_effort(use_model, reasoning_effort)
             if self._model_supports_reasoning(use_model):
                 reasoning_config = data.get("reasoning", {})
                 if not isinstance(reasoning_config, dict):
@@ -340,7 +340,12 @@ class AskResponses:
                 _logger.warning("verbosity overrides the existing text.verbosity value")
             data["text"] = {**text_config, "verbosity": verbosity}
 
-        data = prepare_openai_request(use_model, AIApiType.RESPONSES, data)
+        data = prepare_openai_request(
+            use_model,
+            AIApiType.RESPONSES,
+            data,
+            requested_reasoning_effort=reasoning_effort,
+        )
 
         _logger.debug(
             f"Sending data to api:\n{json.dumps(data, indent=2, ensure_ascii=False)}"

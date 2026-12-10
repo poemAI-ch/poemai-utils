@@ -191,7 +191,7 @@ def test_chat_tool_restrictions_after_overrides(model, effort, chat_tools, wrapp
         if chat_tools:
             call()
         else:
-            with pytest.raises(ValueError, match="does not support tool calling"):
+            with pytest.raises(ValueError, match="with function tools"):
                 call()
             post.assert_not_called()
             client_class.return_value.chat.completions.create.assert_not_called()
@@ -200,7 +200,7 @@ def test_chat_tool_restrictions_after_overrides(model, effort, chat_tools, wrapp
 @pytest.mark.parametrize("effort", [None, "low", "medium", "high", "xhigh", "max"])
 def test_luna_chat_tools_require_explicit_none(effort):
     assert not model_supports_chat_completions_tools(OPENAI_MODEL.GPT_6_LUNA, effort)
-    with pytest.raises(ValueError, match="does not support tool calling"):
+    with pytest.raises(ValueError, match="with function tools"):
         prepare_openai_request(
             OPENAI_MODEL.GPT_6_LUNA,
             AIApiType.CHAT_COMPLETIONS,
@@ -214,3 +214,57 @@ def test_unknown_models_keep_passthrough_behavior():
         prepare_openai_request("custom-model", AIApiType.CHAT_COMPLETIONS, request)
         == request
     )
+
+
+@pytest.mark.parametrize(
+    "model,effort,allowed",
+    [
+        (OPENAI_MODEL.GPT_5_4, None, True),
+        (OPENAI_MODEL.GPT_5_4, "low", False),
+        (OPENAI_MODEL.GPT_5_6, None, False),
+        (OPENAI_MODEL.GPT_5_6, "none", True),
+        (OPENAI_MODEL.GPT_6_LUNA, "none", True),
+        (OPENAI_MODEL.GPT_5_2025_08_07, "minimal", True),
+        (OPENAI_MODEL.GPT_5_2025_08_07, "xhigh", False),
+    ],
+)
+def test_chat_function_tools_use_final_effort(model, effort, allowed):
+    with patch("openai.OpenAI") as client:
+        ask = Ask(model=model, openai_api_key="test-key")
+        create = client.return_value.chat.completions.create
+        controls = {"tools": TOOLS}
+        if effort is not None:
+            controls["reasoning_effort"] = effort
+        if allowed:
+            ask.ask_chat("test", additional_args=controls)
+            create.assert_called_once()
+        else:
+            with pytest.raises(ValueError, match="with function tools"):
+                ask.ask_chat("test", additional_args=controls)
+            create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_async_chat_rejects_max_before_opening_transport():
+    from poemai_utils.openai.ask import AsyncOpenai
+
+    ask = AsyncOpenai(model=OPENAI_MODEL.GPT_6_LUNA, openai_api_key="test-key")
+    with patch.object(ask.httpx, "AsyncClient") as client:
+        with pytest.raises(ValueError, match="chat_completions.*reasoning_effort"):
+            await anext(ask.ask_chat_async(messages=[], reasoning_effort="max"))
+        client.assert_not_called()
+
+
+def test_responses_validates_final_model_after_override():
+    with patch("requests.post", return_value=successful_response()) as post:
+        ask = AskResponses(model=OPENAI_MODEL.GPT_4_1, openai_api_key="test-key")
+        ask.ask(
+            "test", additional_args={"model": "gpt-6-luna"}, reasoning={"effort": "max"}
+        )
+        assert json.loads(post.call_args.kwargs["data"])["reasoning"]["effort"] == "max"
+        post.reset_mock()
+        with pytest.raises(ValueError, match="gpt-5.4 on responses"):
+            ask.ask(
+                "test", reasoning_effort="max", additional_args={"model": "gpt-5.4"}
+            )
+        post.assert_not_called()

@@ -11,7 +11,6 @@ from poemai_utils.openai.openai_model import (
     OPENAI_TEXT_VERBOSITY_LEVELS,
     model_requires_max_completion_tokens,
     prepare_openai_request,
-    validate_reasoning_effort,
 )
 
 _logger = logging.getLogger(__name__)
@@ -73,7 +72,9 @@ class AskLean:
         reasoning_effort=None,
         verbosity=None,
     ):
-        use_model = model if model is not None else self.model
+        use_model = (additional_args or {}).get(
+            "model", model if model is not None else self.model
+        )
 
         headers = {
             "Content-Type": "application/json",
@@ -120,7 +121,6 @@ class AskLean:
             data.update(additional_args)
 
         if reasoning_effort is not None:
-            validate_reasoning_effort(use_model, reasoning_effort)
             if "reasoning_effort" in data:
                 _logger.warning(
                     "reasoning_effort overrides the existing reasoning_effort value"
@@ -133,7 +133,12 @@ class AskLean:
                 _logger.warning("verbosity overrides the existing verbosity value")
             data["verbosity"] = verbosity
 
-        data = prepare_openai_request(use_model, AIApiType.CHAT_COMPLETIONS, data)
+        data = prepare_openai_request(
+            use_model,
+            AIApiType.CHAT_COMPLETIONS,
+            data,
+            requested_reasoning_effort=reasoning_effort,
+        )
 
         for attempt in range(self.max_retries):
             try:

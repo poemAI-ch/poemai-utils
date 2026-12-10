@@ -3,12 +3,18 @@ from enum import Enum
 from poemai_utils.ai_model import AIApiType, AIModel
 from poemai_utils.enum_utils import add_enum_attrs, add_enum_repr_attr
 
-OPENAI_REASONING_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
+NO_REASONING_EFFORT_STR = "none"
+NO_TOOL_USE = False
+WITH_TOOLS = True
+
 REASONING_EFFORTS_WITHOUT_NONE = frozenset({"low", "medium", "high", "xhigh", "max"})
+OPENAI_REASONING_EFFORTS = frozenset(
+    {*REASONING_EFFORTS_WITHOUT_NONE, NO_REASONING_EFFORT_STR}
+)
 # Retain the existing public constants for callers importing them.
 GPT_5_6_REASONING_EFFORTS = OPENAI_REASONING_EFFORTS
 GPT_6_ASTRA_REASONING_EFFORTS = REASONING_EFFORTS_WITHOUT_NONE
-NON_REASONING_ONLY = frozenset({"none"})
+NON_REASONING_ONLY = frozenset({NO_REASONING_EFFORT_STR})
 NO_REASONING_EFFORTS = frozenset()
 OPENAI_TEXT_VERBOSITY_LEVELS = frozenset({"low", "medium", "high"})
 
@@ -90,6 +96,74 @@ class OPENAI_MODEL(str, Enum):
 add_enum_repr_attr(OPENAI_MODEL)
 
 
+# None selects the model default. NO_REASONING_EFFORT_STR explicitly disables reasoning.
+STANDARD_EFFORTS = frozenset({None, "low", "medium", "high", "xhigh"})
+EFFORTS_WITH_NONE = STANDARD_EFFORTS | {NO_REASONING_EFFORT_STR}
+ORIGINAL_GPT5_EFFORTS = frozenset({None, "minimal", "low", "medium", "high"})
+DEFAULT_OR_NONE = frozenset({None, NO_REASONING_EFFORT_STR})
+
+
+ORIGINAL_GPT5_REQUEST_RULES = {
+    "supported_reasoning_efforts": ORIGINAL_GPT5_EFFORTS - {None},
+    "reasoning_efforts_by_request": {
+        (AIApiType.CHAT_COMPLETIONS, NO_TOOL_USE): ORIGINAL_GPT5_EFFORTS,
+        (AIApiType.CHAT_COMPLETIONS, WITH_TOOLS): ORIGINAL_GPT5_EFFORTS,
+        (AIApiType.RESPONSES, NO_TOOL_USE): ORIGINAL_GPT5_EFFORTS,
+        (AIApiType.RESPONSES, WITH_TOOLS): ORIGINAL_GPT5_EFFORTS,
+    },
+}
+
+GPT_5_2_REQUEST_RULES = {
+    "supported_reasoning_efforts": EFFORTS_WITH_NONE - {None},
+    "reasoning_efforts_by_request": {
+        (AIApiType.CHAT_COMPLETIONS, NO_TOOL_USE): EFFORTS_WITH_NONE,
+        (AIApiType.CHAT_COMPLETIONS, WITH_TOOLS): EFFORTS_WITH_NONE,
+        (AIApiType.RESPONSES, NO_TOOL_USE): EFFORTS_WITH_NONE,
+        (AIApiType.RESPONSES, WITH_TOOLS): EFFORTS_WITH_NONE,
+    },
+}
+
+GPT_5_4_REQUEST_RULES = {
+    "supported_reasoning_efforts": EFFORTS_WITH_NONE - {None},
+    "reasoning_efforts_by_request": {
+        (AIApiType.CHAT_COMPLETIONS, NO_TOOL_USE): EFFORTS_WITH_NONE,
+        (AIApiType.CHAT_COMPLETIONS, WITH_TOOLS): DEFAULT_OR_NONE,
+        (AIApiType.RESPONSES, NO_TOOL_USE): EFFORTS_WITH_NONE,
+        (AIApiType.RESPONSES, WITH_TOOLS): EFFORTS_WITH_NONE,
+    },
+}
+
+GPT_5_6_AND_6_LUNA_REQUEST_RULES = {
+    "supported_reasoning_efforts": OPENAI_REASONING_EFFORTS,
+    "reasoning_efforts_by_request": {
+        (AIApiType.CHAT_COMPLETIONS, NO_TOOL_USE): EFFORTS_WITH_NONE,
+        (AIApiType.CHAT_COMPLETIONS, WITH_TOOLS): NON_REASONING_ONLY,
+        (AIApiType.RESPONSES, NO_TOOL_USE): EFFORTS_WITH_NONE | {"max"},
+        (AIApiType.RESPONSES, WITH_TOOLS): EFFORTS_WITH_NONE | {"max"},
+    },
+}
+
+GPT_6_ASTRA_AND_6_2_SOL_REQUEST_RULES = {
+    "supported_reasoning_efforts": REASONING_EFFORTS_WITHOUT_NONE,
+    "reasoning_efforts_by_request": {
+        (AIApiType.CHAT_COMPLETIONS, NO_TOOL_USE): STANDARD_EFFORTS,
+        (AIApiType.CHAT_COMPLETIONS, WITH_TOOLS): NO_REASONING_EFFORTS,
+        (AIApiType.RESPONSES, NO_TOOL_USE): STANDARD_EFFORTS | {"max"},
+        (AIApiType.RESPONSES, WITH_TOOLS): STANDARD_EFFORTS | {"max"},
+    },
+}
+
+GPT_6_1_TERRA_REQUEST_RULES = {
+    "supported_reasoning_efforts": OPENAI_REASONING_EFFORTS,
+    "reasoning_efforts_by_request": {
+        (AIApiType.CHAT_COMPLETIONS, NO_TOOL_USE): EFFORTS_WITH_NONE,
+        (AIApiType.CHAT_COMPLETIONS, WITH_TOOLS): NO_REASONING_EFFORTS,
+        (AIApiType.RESPONSES, NO_TOOL_USE): EFFORTS_WITH_NONE | {"max"},
+        (AIApiType.RESPONSES, WITH_TOOLS): EFFORTS_WITH_NONE | {"max"},
+    },
+}
+
+
 OPENAI_MODEL_ATTRIBUTES = {
     OPENAI_MODEL.GPT_4_1: {
         "model_key": "gpt-4.1",
@@ -100,6 +174,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -115,6 +190,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -130,6 +206,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -145,6 +222,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -160,6 +238,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -175,6 +254,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -190,6 +270,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -205,6 +286,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -220,6 +302,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -235,6 +318,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -250,6 +334,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -265,6 +350,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -280,6 +366,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -295,6 +382,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -310,6 +398,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -325,6 +414,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -340,6 +430,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -355,6 +446,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -370,6 +462,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -385,6 +478,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -400,6 +494,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -415,6 +510,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -430,6 +526,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -445,6 +542,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": False,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -460,6 +558,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -475,6 +574,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": False,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -490,6 +590,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": True,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -505,6 +606,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": True,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -520,6 +622,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": True,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -535,6 +638,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": True,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -543,14 +647,14 @@ OPENAI_MODEL_ATTRIBUTES = {
     },
     OPENAI_MODEL.GPT_5_NANO: {
         "model_key": "gpt-5-nano",
-        "api_types": [AIApiType.CHAT_COMPLETIONS],
+        "api_types": [AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES],
         "expensive": False,
         "supports_vision": True,
         "embeddings_dimensions": None,
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **ORIGINAL_GPT5_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -558,14 +662,14 @@ OPENAI_MODEL_ATTRIBUTES = {
     },
     OPENAI_MODEL.GPT_5: {
         "model_key": "gpt-5",
-        "api_types": [AIApiType.CHAT_COMPLETIONS],
+        "api_types": [AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES],
         "expensive": True,
         "supports_vision": True,
         "embeddings_dimensions": None,
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **ORIGINAL_GPT5_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -573,14 +677,14 @@ OPENAI_MODEL_ATTRIBUTES = {
     },
     OPENAI_MODEL.GPT_5_MINI_2025_08_07: {
         "model_key": "gpt-5-mini-2025-08-07",
-        "api_types": [AIApiType.CHAT_COMPLETIONS],
+        "api_types": [AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES],
         "expensive": False,
         "supports_vision": True,
         "embeddings_dimensions": None,
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **ORIGINAL_GPT5_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -588,14 +692,14 @@ OPENAI_MODEL_ATTRIBUTES = {
     },
     OPENAI_MODEL.GPT_5_MINI: {
         "model_key": "gpt-5-mini",
-        "api_types": [AIApiType.CHAT_COMPLETIONS],
+        "api_types": [AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES],
         "expensive": False,
         "supports_vision": True,
         "embeddings_dimensions": None,
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **ORIGINAL_GPT5_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -603,14 +707,14 @@ OPENAI_MODEL_ATTRIBUTES = {
     },
     OPENAI_MODEL.GPT_5_NANO_2025_08_07: {
         "model_key": "gpt-5-nano-2025-08-07",
-        "api_types": [AIApiType.CHAT_COMPLETIONS],
+        "api_types": [AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES],
         "expensive": False,
         "supports_vision": True,
         "embeddings_dimensions": None,
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **ORIGINAL_GPT5_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -625,6 +729,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -633,14 +738,14 @@ OPENAI_MODEL_ATTRIBUTES = {
     },
     OPENAI_MODEL.GPT_5_2025_08_07: {
         "model_key": "gpt-5-2025-08-07",
-        "api_types": [AIApiType.CHAT_COMPLETIONS],
+        "api_types": [AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES],
         "expensive": True,
         "supports_vision": True,
         "embeddings_dimensions": None,
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **ORIGINAL_GPT5_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -655,7 +760,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_2_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -670,6 +775,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
+        "reasoning_efforts_by_request": None,
         "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
@@ -685,7 +791,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_2_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -700,7 +806,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_4_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -715,7 +821,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_4_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -730,7 +836,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_4_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -745,7 +851,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_4_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -760,7 +866,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_4_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -775,7 +881,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_4_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -790,7 +896,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_6_AND_6_LUNA_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -805,7 +911,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_6_AND_6_LUNA_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -820,7 +926,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_6_AND_6_LUNA_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -835,7 +941,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_5_6_REASONING_EFFORTS,
+        **GPT_5_6_AND_6_LUNA_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -850,7 +956,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": GPT_6_ASTRA_REASONING_EFFORTS,
+        **GPT_6_ASTRA_AND_6_2_SOL_REQUEST_RULES,
         "supports_chat_completions_tools": False,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {},
@@ -866,7 +972,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": REASONING_EFFORTS_WITHOUT_NONE,
+        **GPT_6_ASTRA_AND_6_2_SOL_REQUEST_RULES,
         "supports_chat_completions_tools": False,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {
@@ -889,7 +995,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": False,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": REASONING_EFFORTS_WITHOUT_NONE,
+        **GPT_6_ASTRA_AND_6_2_SOL_REQUEST_RULES,
         "supports_chat_completions_tools": False,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {
@@ -912,7 +1018,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": OPENAI_REASONING_EFFORTS,
+        **GPT_6_1_TERRA_REQUEST_RULES,
         "supports_chat_completions_tools": False,
         "chat_completions_tools_reasoning_efforts": None,
         "parameter_reasoning_efforts": {
@@ -935,7 +1041,7 @@ OPENAI_MODEL_ATTRIBUTES = {
         "requires_max_completion_tokens": True,
         "supports_temperature": True,
         "supports_reasoning": True,
-        "supported_reasoning_efforts": OPENAI_REASONING_EFFORTS,
+        **GPT_5_6_AND_6_LUNA_REQUEST_RULES,
         "supports_chat_completions_tools": True,
         "chat_completions_tools_reasoning_efforts": NON_REASONING_ONLY,
         "parameter_reasoning_efforts": {
@@ -998,13 +1104,101 @@ def model_supports_chat_completions_tools(model, reasoning_effort=None):
     except ValueError:
         return True
 
+    rules = model_enum.reasoning_efforts_by_request
+    if rules is not None:
+        return reasoning_effort in rules[AIApiType.CHAT_COMPLETIONS, WITH_TOOLS]
+    return _allows_general_chat_tools(model_enum, reasoning_effort)
+
+
+def _allows_general_chat_tools(model_enum, reasoning_effort):
     allowed_efforts = model_enum.chat_completions_tools_reasoning_efforts
     return model_enum.supports_chat_completions_tools and (
         allowed_efforts is None or reasoning_effort in allowed_efforts
     )
 
 
-def prepare_openai_request(model, api_type, request):
+class OpenAIConfigurationError(ValueError):
+    """An OpenAI model configuration is incompatible with the local catalog."""
+
+
+def validate_openai_configuration(
+    *,
+    model: OPENAI_MODEL | str,
+    api_type: AIApiType | str,
+    has_function_tools: bool,
+    reasoning_effort: str | None = None,
+) -> None:
+    """Validate effective conversation settings against the local model catalog.
+
+    Accept a registered model, its enum name, or its wire ID. Python None
+    selects the model default; the string "none" explicitly disables reasoning.
+    Raise OpenAIConfigurationError for invalid settings. No API call is made.
+    """
+    if not isinstance(model, str):
+        raise OpenAIConfigurationError(f"Unknown OpenAI model {model!r}")
+    if not isinstance(model, OPENAI_MODEL):
+        try:
+            model = OPENAI_MODEL.__members__.get(model) or OPENAI_MODEL.by_model_key(
+                model
+            )
+        except ValueError:
+            raise OpenAIConfigurationError(f"Unknown OpenAI model {model!r}") from None
+    try:
+        endpoint = AIApiType(api_type)
+    except ValueError:
+        raise OpenAIConfigurationError(
+            f"Unknown OpenAI endpoint {api_type!r}"
+        ) from None
+    conversation_apis = {AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES}
+    if endpoint not in conversation_apis or not conversation_apis.intersection(
+        model.api_types
+    ):
+        raise OpenAIConfigurationError(
+            f"Choose a conversational model and endpoint for {model.model_key}."
+        )
+    if not isinstance(has_function_tools, bool):
+        raise OpenAIConfigurationError("Supply True or False for has_function_tools.")
+    if reasoning_effort is not None and not isinstance(reasoning_effort, str):
+        raise OpenAIConfigurationError(
+            "Supply a string for reasoning_effort or use the model default."
+        )
+    rules = model.reasoning_efforts_by_request
+    tool_description = (
+        "with function tools" if has_function_tools else "without function tools"
+    )
+    context = f"{model.model_key} on {endpoint.value} {tool_description}"
+    if rules is None:
+        if (
+            endpoint == AIApiType.CHAT_COMPLETIONS
+            and has_function_tools
+            and not _allows_general_chat_tools(model, reasoning_effort)
+        ):
+            raise OpenAIConfigurationError(
+                f"Choose a different model or endpoint for {context}."
+            )
+        allowed = model.supported_reasoning_efforts | {None}
+    else:
+        allowed = rules[endpoint, has_function_tools]
+    if reasoning_effort in allowed:
+        return
+    if not allowed:
+        raise OpenAIConfigurationError(
+            f"Choose a different model or endpoint for {context}."
+        )
+    values = ", ".join(f'"{value}"' for value in sorted(allowed - {None}))
+    if allowed == NON_REASONING_ONLY:
+        raise OpenAIConfigurationError(
+            f'To use {context}, set reasoning_effort to the string "{NO_REASONING_EFFORT_STR}".'
+        )
+    default = " or use the model default" if None in allowed else ""
+    raise OpenAIConfigurationError(
+        f"To use {context}, set reasoning_effort to one of {values}{default}."
+    )
+
+
+def prepare_openai_request(
+    model, api_type, request, *, requested_reasoning_effort=None
+):
     """Validate final controls and omit unsupported options using enum metadata.
 
     Call after merging request overrides. Unknown model IDs retain pass-through
@@ -1019,6 +1213,8 @@ def prepare_openai_request(model, api_type, request):
     try:
         model_enum = OPENAI_MODEL(model)
     except ValueError:
+        if requested_reasoning_effort is not None:
+            validate_reasoning_effort(model, requested_reasoning_effort)
         return request
 
     if api_type == AIApiType.RESPONSES:
@@ -1026,14 +1222,20 @@ def prepare_openai_request(model, api_type, request):
         effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
     else:
         effort = request.get("reasoning_effort")
-    if effort is not None:
-        validate_reasoning_effort(model, effort)
-
-    if api_type == AIApiType.CHAT_COMPLETIONS and request.get("tools"):
-        if not model_supports_chat_completions_tools(model, effort):
+    tools = request.get("tools") or ()
+    function_tools = any(
+        tool.get("type") == "function" for tool in tools if isinstance(tool, dict)
+    )
+    validate_openai_configuration(
+        model=model_enum,
+        api_type=api_type,
+        has_function_tools=function_tools,
+        reasoning_effort=effort if effort is not None else requested_reasoning_effort,
+    )
+    if api_type == AIApiType.CHAT_COMPLETIONS and tools and not function_tools:
+        if not _allows_general_chat_tools(model_enum, effort):
             raise ValueError(
-                f"Model {model} does not support tool calling through Chat Completions "
-                f"with reasoning_effort={effort!r}; use Responses or a supported effort"
+                f"Model {model_enum.model_key} does not support these Chat Completions tools."
             )
 
     for parameter, allowed_efforts in model_enum.parameter_reasoning_efforts.items():
