@@ -13,6 +13,7 @@ _logger = logging.getLogger(__name__)
 MODEL_CASES = (
     (OPENAI_MODEL.GPT_6_ASTRA, "low", 1024),
     (OPENAI_MODEL.GPT_6_2_ASTRA, "low", 1024),
+    (OPENAI_MODEL.GPT_6_3_ASTRA, "low", 1024),
     (OPENAI_MODEL.GPT_6_2_SOL, "low", 1024),
     (OPENAI_MODEL.GPT_6_1_TERRA, "none", 128),
     (OPENAI_MODEL.GPT_6_LUNA, "none", 128),

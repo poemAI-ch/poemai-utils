@@ -72,6 +72,7 @@ class OPENAI_MODEL(str, Enum):
     GPT_5_6_SOL = "gpt-5.6-sol"
     GPT_6_ASTRA = "gpt-6-astra"
     GPT_6_2_ASTRA = "gpt-6.2-astra"
+    GPT_6_3_ASTRA = "gpt-6.3-astra"
     GPT_6_2_SOL = "gpt-6.2-sol"
     GPT_6_1_TERRA = "gpt-6.1-terra"
     GPT_6_LUNA = "gpt-6-luna"
@@ -965,6 +966,29 @@ OPENAI_MODEL_ATTRIBUTES = {
     # https://developers.openai.com/api/docs/models/gpt-6.2-astra
     OPENAI_MODEL.GPT_6_2_ASTRA: {
         "model_key": "gpt-6.2-astra",
+        "api_types": [AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES],
+        "expensive": True,
+        "supports_vision": True,
+        "embeddings_dimensions": None,
+        "requires_max_completion_tokens": True,
+        "supports_temperature": False,
+        "supports_reasoning": True,
+        **GPT_6_ASTRA_AND_6_2_SOL_REQUEST_RULES,
+        "supports_chat_completions_tools": False,
+        "chat_completions_tools_reasoning_efforts": None,
+        "parameter_reasoning_efforts": {
+            "temperature": NO_REASONING_EFFORTS,
+            "top_p": NO_REASONING_EFFORTS,
+            "logprobs": NO_REASONING_EFFORTS,
+            "top_logprobs": NO_REASONING_EFFORTS,
+        },
+        "response_include_reasoning_efforts": {
+            "message.output_text.logprobs": NO_REASONING_EFFORTS,
+        },
+    },
+    # https://developers.openai.com/api/docs/models/gpt-6.3-astra
+    OPENAI_MODEL.GPT_6_3_ASTRA: {
+        "model_key": "gpt-6.3-astra",
         "api_types": [AIApiType.CHAT_COMPLETIONS, AIApiType.RESPONSES],
         "expensive": True,
         "supports_vision": True,

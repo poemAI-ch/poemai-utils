@@ -126,8 +126,8 @@ jobs:
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          for attempt in {1..12}; do
-            if python - "$RELEASE_VERSION" <<'PY'
+          verify_release() {
+            python - "$RELEASE_VERSION" <<'PY' || return 1
           import json
           import sys
           import urllib.request
@@ -141,20 +141,11 @@ jobs:
           if not releases.get(expected):
               raise SystemExit(f"PyPI does not list poemai-utils=={expected}")
           PY
-            then
-              break
-            fi
 
-            if [[ "$attempt" == 12 ]]; then
-              echo "Timed out waiting for poemai-utils==$RELEASE_VERSION on PyPI."
-              exit 1
-            fi
-            sleep 10
-          done
-
-          python -m pip install --disable-pip-version-check --force-reinstall \
-            --no-cache-dir --no-deps "poemai-utils==$RELEASE_VERSION"
-          python - "$RELEASE_VERSION" <<'PY'
+            # The JSON API can list the release before pip's index does.
+            python -m pip install --disable-pip-version-check --force-reinstall \
+              --no-cache-dir --no-deps "poemai-utils==$RELEASE_VERSION" || return 1
+            python - "$RELEASE_VERSION" <<'PY'
           import importlib.metadata
           import sys
 
@@ -162,3 +153,16 @@ jobs:
           installed = importlib.metadata.version("poemai-utils")
           assert installed == expected, (installed, expected)
           PY
+          }
+
+          for attempt in {1..12}; do
+            echo "Verifying poemai-utils==$RELEASE_VERSION (attempt $attempt/12)"
+            if verify_release; then
+              exit 0
+            fi
+            if [[ "$attempt" == 12 ]]; then
+              echo "Failed to verify poemai-utils==$RELEASE_VERSION after $attempt attempts."
+              exit 1
+            fi
+            sleep 10
+          done

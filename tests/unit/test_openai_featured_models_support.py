@@ -15,6 +15,7 @@ from poemai_utils.openai.openai_model import (
 
 MODELS = (
     (OPENAI_MODEL.GPT_6_2_ASTRA, "low", False),
+    (OPENAI_MODEL.GPT_6_3_ASTRA, "low", False),
     (OPENAI_MODEL.GPT_6_2_SOL, "low", False),
     (OPENAI_MODEL.GPT_6_1_TERRA, "none", False),
     (OPENAI_MODEL.GPT_6_LUNA, "none", True),
