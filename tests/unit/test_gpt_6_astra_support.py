@@ -69,6 +69,7 @@ def test_gpt_6_astra_chat_completions_forwards_supported_controls():
     [
         ASTRA,
         OPENAI_MODEL.GPT_6_2_ASTRA,
+        OPENAI_MODEL.GPT_6_3_ASTRA,
         OPENAI_MODEL.GPT_6_2_SOL,
         OPENAI_MODEL.GPT_6_1_TERRA,
         OPENAI_MODEL.GPT_6_LUNA,
