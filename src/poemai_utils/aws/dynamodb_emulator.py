@@ -2,7 +2,10 @@ import copy
 import json
 import logging
 import re
+import sqlite3
 import threading
+from collections.abc import MutableMapping
+from contextlib import nullcontext
 
 from botocore.exceptions import ClientError
 from poemai_utils.aws.dynamodb import (
@@ -10,7 +13,7 @@ from poemai_utils.aws.dynamodb import (
     ItemAlreadyExistsException,
     VersionMismatchException,
 )
-from sqlitedict import SqliteDict
+from sqlitedict import decode, encode
 
 _logger = logging.getLogger(__name__)
 
@@ -666,6 +669,59 @@ def validate_attribute_names(data, context="operation", allowed_keywords=None):
         )
 
 
+class _SQLiteTable(MutableMapping):
+    """Keep the SqliteDict schema and codecs while sharing one SQLite transaction."""
+
+    def __init__(self, connection, name, lock):
+        self.connection = connection
+        self.lock = lock
+        self.table = f'"{name}"'
+        connection.execute(
+            f"CREATE TABLE IF NOT EXISTS {self.table} (key TEXT PRIMARY KEY, value BLOB)"
+        )
+
+    def __getitem__(self, key):
+        with self.lock:
+            row = self.connection.execute(
+                f"SELECT value FROM {self.table} WHERE key = ?", (key,)
+            ).fetchone()
+        if row is None:
+            raise KeyError(key)
+        return decode(row[0])
+
+    def __setitem__(self, key, value):
+        with self.lock:
+            self.connection.execute(
+                f"REPLACE INTO {self.table} (key, value) VALUES (?, ?)",
+                (key, encode(value)),
+            )
+
+    def __delitem__(self, key):
+        with self.lock:
+            if not self.connection.execute(
+                f"DELETE FROM {self.table} WHERE key = ?", (key,)
+            ).rowcount:
+                raise KeyError(key)
+
+    def __len__(self):
+        with self.lock:
+            return self.connection.execute(
+                f"SELECT count(*) FROM {self.table}"
+            ).fetchone()[0]
+
+    def __iter__(self):
+        with self.lock:
+            rows = self.connection.execute(f"SELECT key FROM {self.table}").fetchall()
+        return (key for (key,) in rows)
+
+    def items(self):
+        with self.lock:
+            rows = self.connection.execute(
+                f"SELECT key, value FROM {self.table}"
+            ).fetchall()
+        return ((key, decode(value)) for key, value in rows)
+
+
 class DynamoDBEmulator:
     def __init__(
         self,
@@ -679,19 +735,24 @@ class DynamoDBEmulator:
         self.allowed_reserved_keywords = set(
             keyword.upper() for keyword in (allowed_reserved_keywords or [])
         )
-        if sqlite_filename is not None:
-            _logger.info(f"Using SQLite data store: {sqlite_filename}")
-            self.data_table = SqliteDict(sqlite_filename, tablename="data")
-            self.index_table = SqliteDict(sqlite_filename, tablename="index")
-            self.is_sqlite = True
-        else:
-            _logger.info("Using in-memory data store")
-            self.data_table = {}
-            self.index_table = {}
-            self.is_sqlite = False
         # Conditional checks and their mutations must use the same item lock.
         # The low-level proxies call the existing store/delete methods under it.
         self.lock = threading.RLock()
+        if sqlite_filename is not None:
+            _logger.info(f"Using SQLite data store: {sqlite_filename}")
+            # Both tables must use the same writer. Separate workers can wait
+            # on each other's uncommitted writes even under the emulator lock.
+            connection = sqlite3.connect(sqlite_filename, check_same_thread=False)
+            self._transaction = connection
+            self.data_table = _SQLiteTable(connection, "data", self.lock)
+            self.index_table = _SQLiteTable(connection, "index", self.lock)
+            self.is_sqlite = True
+        else:
+            _logger.info("Using in-memory data store")
+            self._transaction = nullcontext()
+            self.data_table = {}
+            self.index_table = {}
+            self.is_sqlite = False
         self.enforce_index_existence = enforce_index_existence
         self.indexes = (
             {}
@@ -726,11 +787,6 @@ class DynamoDBEmulator:
 
     def _get_index_key(self, table_name, pk):
         return f"{table_name}#{pk}"
-
-    def _commit(self):
-        if self.is_sqlite:
-            self.data_table.commit()
-            self.index_table.commit()
 
     def _get_key_names(self, table_name):
         """Get the primary key and sort key attribute names for a table.
@@ -787,7 +843,7 @@ class DynamoDBEmulator:
                 allowed_keywords=self.allowed_reserved_keywords,
             )
 
-        with self.lock:
+        with self.lock, self._transaction:
             pk_key, sk_key = self._get_key_names(table_name)
 
             pk = item[pk_key]
@@ -843,7 +899,6 @@ class DynamoDBEmulator:
             index_list.add(composite_key)
 
             self.index_table[index_key] = index_list
-            self._commit()
 
     def _match_eventual_pattern(self, table_name, pk, sk):
         """
@@ -947,7 +1002,7 @@ class DynamoDBEmulator:
             }
             raise ClientError(error_response, "UpdateItem")
 
-        with self.lock:
+        with self.lock, self._transaction:
             composite_key = self._get_composite_key(table_name, pk, sk)
             item_serialized = self.data_table.get(composite_key)
             item = DynamoDB.ddb_type_deserializer.deserialize(item_serialized)
@@ -975,7 +1030,6 @@ class DynamoDBEmulator:
 
             # Store the updated item
             self.data_table[composite_key] = serialized_item
-            self._commit()
 
     @staticmethod
     def _transaction_attribute_value(token, expression_attribute_values):
@@ -1392,7 +1446,7 @@ class DynamoDBEmulator:
         if not isinstance(TransactItems, list) or not TransactItems:
             raise ValueError("TransactItems must be a non-empty list")
 
-        with self.lock:
+        with self.lock, self._transaction:
             staged_data = dict(self.data_table.items())
             staged_indexes = {
                 key: set(value) for key, value in self.index_table.items()
@@ -1546,8 +1600,6 @@ class DynamoDBEmulator:
                     self.index_table[index_key] = staged_value
                 elif index_key in self.index_table:
                     del self.index_table[index_key]
-
-            self._commit()
 
         return {"ResponseMetadata": {"HTTPStatusCode": 200}}
 
@@ -1890,7 +1942,7 @@ class DynamoDBEmulator:
             _logger.info(f"Deleting item from table {table_name} with pk:{pk}, sk:{sk}")
         composite_key = self._get_composite_key(table_name, pk, sk)
 
-        with self.lock:
+        with self.lock, self._transaction:
             # Store the item as a previous version for eventual consistency simulation
             if composite_key in self.data_table:
                 self.previous_versions[composite_key] = self.data_table[composite_key]
@@ -1940,7 +1992,6 @@ class DynamoDBEmulator:
                 if composite_key in index_list:
                     index_list.remove(composite_key)
                     self.index_table[index_key] = index_list
-                self._commit()
             else:
                 _logger.debug(
                     f"Item with composite key {composite_key} does not exist, nothing to delete - but delete is idempotent in DynamoDB anyway"

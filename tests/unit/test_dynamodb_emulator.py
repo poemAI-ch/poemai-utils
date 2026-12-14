@@ -1,6 +1,8 @@
 import logging
+import sqlite3
 import uuid
 from collections import defaultdict
+from contextlib import closing
 from decimal import Decimal
 
 import pytest
@@ -8,6 +10,29 @@ from poemai_utils.aws.dynamodb import DynamoDB, VersionMismatchException
 from poemai_utils.aws.dynamodb_emulator import DynamoDBEmulator
 
 _logger = logging.getLogger(__name__)
+
+
+def test_sqlite_item_and_index_share_transaction(tmp_path):
+    path = tmp_path / "test.db"
+    db = DynamoDBEmulator(path)
+    with closing(sqlite3.connect(path)) as observer:
+        observer.execute("""
+            CREATE TRIGGER reject_index BEFORE INSERT ON "index"
+            BEGIN
+                SELECT RAISE(ABORT, 'index write rejected');
+            END
+            """)
+        item = {"pk": "p", "sk": "s"}
+        with pytest.raises(sqlite3.IntegrityError, match="index write rejected"):
+            db.store_item("items", item)
+
+        assert db.get_item_by_pk_sk("items", "p", "s") is None
+        assert observer.execute("SELECT count(*) FROM data").fetchone() == (0,)
+        observer.execute("DROP TRIGGER reject_index")
+
+    db.store_item("items", item)
+    reopened = DynamoDBEmulator(path)
+    assert reopened.get_paginated_items_by_pk("items", "p") == [item]
 
 
 def test_db(tmp_path):
